@@ -23,7 +23,16 @@ async function saveGift({ request, env }) {
   const gift = clean(input, id);
   if (!gift) return json({ error: 'bad-request' }, 400);
 
-  await env.GIFTS.put(key(id), JSON.stringify(gift), {
+  const saved = JSON.stringify(gift);
+  if (env.GIFT_KV) {
+    if (new TextEncoder().encode(saved).byteLength > 25 * 1024 * 1024) {
+      return json({ error: 'too-large' }, 413);
+    }
+    await env.GIFT_KV.put(key(id), saved, { expirationTtl: 30 * 86400 });
+    return json({ id }, 201);
+  }
+
+  await env.GIFTS.put(key(id), saved, {
     httpMetadata: { contentType: 'application/json; charset=utf-8' },
   });
   return json({ id }, 201);
