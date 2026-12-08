@@ -48,7 +48,9 @@
       reader.readAsDataURL(blob);
     });
   const decode = async ({ type, data }) => {
-    const bytes = await (await fetch('data:application/octet-stream;base64,' + data)).arrayBuffer();
+    const bytes = Uint8Array.fromBase64
+      ? Uint8Array.fromBase64(data)
+      : Uint8Array.from(atob(data), (character) => character.charCodeAt(0));
     return new Blob([bytes], { type });
   };
 
@@ -304,6 +306,7 @@
   /** 把树上的照片、视频、字、音乐、祝福语、主题和音乐开关打包成礼物；什么都没有返回 null */
   async function pack() {
     await globalThis.__xmasGiftReady;
+    await tree?.waitForMedia?.();
     const db = await open();
     let photos, music;
     try {
