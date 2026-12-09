@@ -12,7 +12,8 @@
   const PALETTE = 'xmas-palette';
   const CAMERA_COLOR = 'xmas-camera-color';
   const RUNTIME = '<script id="xmas-gift-runtime">';
-  const SHARE_LIMIT = 30 * 1024 * 1024;
+  const MEDIA_LIMIT = 45_000_000;
+  globalThis.__xmasMediaLimit = MEDIA_LIMIT;
   const online = location.protocol === 'https:' || location.protocol === 'http:';
   // 本地单文件：页面脚本还没跑，这时的 DOM 就是原始文件，分享文件时以它为底
   // 网页版拆开加载，分享文件时改取完整的单文件 /offline.html
@@ -263,45 +264,12 @@
     });
   }
 
-  // 片头：标题和祝福语先在画面中间写出来，树聚好后停在微光里等着；写完稍停，文字滑回原位，树同时点亮
-  // 点一下屏幕或按键直接跳过；减弱动效时不放片头，树画不出来时立刻结束
-  const intro = tree?.querySelector('.intro');
-  if (intro && matchMedia('(prefers-reduced-motion: no-preference)').matches) {
-    const GATHER = 2200;
-    const HOLD = { greeting: 900, title: 400 };
-    const GLIDE = 1100;
-    const skips = ['pointerdown', 'keydown'];
-    const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
-    const writes = () => intro.getAnimations({ subtree: true }).filter((animation) => animation.animationName === 'write');
-    let ended = false;
-    const end = (glide) => {
-      if (ended) return;
-      ended = true;
-      for (const type of skips) removeEventListener(type, skip, true);
-      for (const animation of writes()) animation.finish();
-      const first = intro.getBoundingClientRect();
-      delete tree.dataset.opening;
-      tree.dispatchEvent(new Event('xmas-opening-end'));
-      if (!glide) return;
-      const last = intro.getBoundingClientRect();
-      const from = `translate(${first.left - last.left}px, ${first.top - last.top}px) scale(${first.width / last.width})`;
-      intro.animate([{ transformOrigin: '0 0', transform: from }, { transformOrigin: '0 0', transform: 'none' }], {
-        duration: GLIDE,
-        easing: 'cubic-bezier(.65, 0, .25, 1)',
-      });
-    };
-    const skip = () => end(true);
-    tree.dataset.opening = '';
-    for (const type of skips) addEventListener(type, skip, true);
-    new MutationObserver((_, watch) => 'fallback' in tree.dataset && (watch.disconnect(), end(false))).observe(tree, {
-      attributes: true,
-      attributeFilter: ['data-fallback'],
-    });
-    ready
-      .then(() => Promise.all([treeReady().then(() => sleep(GATHER)), ...writes().map((animation) => animation.finished)]))
-      .then(() => sleep(greeting && !greeting.hidden ? HOLD.greeting : HOLD.title))
-      .then(() => end(true), () => end(true));
-  }
+  tree?.querySelector('[data-replay-tree]')?.addEventListener('click', async (event) => {
+    event.currentTarget.disabled = true;
+    await ready;
+    await tree.waitForMedia?.();
+    location.reload();
+  });
 
   /** 把树上的照片、视频、字、音乐、祝福语、主题和音乐开关打包成礼物；什么都没有返回 null */
   async function pack() {
@@ -340,40 +308,6 @@
     note('文件已生成，发给对方直接打开就能看到');
   }
 
-  async function shareLink() {
-    note('正在上传这棵树', true);
-    const gift = await pack();
-    if (!gift) return note('先挂上照片或写一句祝福再分享');
-    const body = JSON.stringify(gift);
-    if (body.length > SHARE_LIMIT) return note('照片和视频太大了，去掉几个再分享');
-    let origin = location.origin;
-    const local = !online || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-    if (local) {
-      const address = prompt('输入已部署这版圣诞树的公开 HTTPS 网址。照片、视频和音乐将上传到该网站生成分享链接。', recall('xmas-share-site') || '');
-      if (!address) return note('已取消分享');
-      let site;
-      try { site = new URL(address); } catch { return note('请输入完整的 HTTPS 网址'); }
-      if (site.protocol !== 'https:' || site.username || site.password) return note('请输入公开的 HTTPS 网址');
-      origin = site.origin;
-    }
-    const response = await fetch(origin + '/api/share', {
-      method: 'POST', credentials: 'omit', headers: { 'content-type': 'text/plain;charset=UTF-8' }, body
-    });
-    if (response.status === 413) return note('照片和视频太大了，去掉几个再分享');
-    if (!response.ok) throw new Error('上传失败 ' + response.status);
-    const { id } = await response.json();
-    if (local) remember('xmas-share-site', origin);
-    const url = origin + '/?g=' + encodeURIComponent(id);
-    try {
-      await navigator.clipboard.writeText(url);
-      note('链接已复制，30 天内有效，发给对方就能看到');
-    } catch {
-      // 上传太久，浏览器不再允许静默写剪贴板；微信里也常常没有剪贴板权限，交给对方手动复制
-      note('链接 30 天内有效', false);
-      prompt('复制这个链接发给对方', url);
-    }
-  }
-
   let busy = false;
   const run = (task) => async () => {
     if (busy) return;
@@ -387,10 +321,10 @@
       busy = false;
     }
   };
-  const actions = { export: run(exportFile), share: run(shareLink), greeting: () => writing(true), 'greeting-done': () => writing(false) };
+  const actions = { export: run(exportFile), greeting: () => writing(true), 'greeting-done': () => writing(false) };
 
   document.addEventListener('click', (event) => {
-    const button = event.target instanceof Element && event.target.closest('[data-action="export"], [data-action="share"], [data-action="greeting"], [data-action="greeting-done"]');
+    const button = event.target instanceof Element && event.target.closest('[data-action="export"], [data-action="greeting"], [data-action="greeting-done"]');
     if (button) actions[button.dataset.action]();
   });
 })();

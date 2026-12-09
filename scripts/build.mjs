@@ -25,10 +25,9 @@ function replaceOnce(html, pattern, replace, label) {
   return out;
 }
 
-/** 把 src/runtime.js 内联进单文件，并确保「更多」菜单里有分享链接与分享文件。可重复执行 */
+/** 把 src/runtime.js 内联进单文件，并确保「更多」菜单里有分享文件。 */
 function withRuntime(html) {
   const OPEN = '<script id="xmas-gift-runtime">';
-  const SHARE = '<button type="button" class="pill" data-action="share" data-astro-cid-h63hbiql>分享链接</button>';
   const EXPORT = /<button type="button" class="pill" data-action="export" data-astro-cid-h63hbiql>(?:导出|导出文件|分享文件)<\/button>/;
 
   const start = html.indexOf(OPEN);
@@ -37,9 +36,8 @@ function withRuntime(html) {
 
   const exportButton = html.match(EXPORT);
   if (!exportButton) throw new Error('page.html 里没找到分享文件按钮');
-  const buttons = (html.includes(SHARE) ? '' : SHARE) + exportButton[0].replace(/>[^<]+</, '>分享文件<');
-  html = html.replace(EXPORT, () => buttons);
-  return html.replace(/<!-- 不常用的操作：[^>]*-->/, '<!-- 不常用的操作：分享链接、分享文件、祝福语、全屏、隐藏界面 -->');
+  html = html.replace(EXPORT, () => exportButton[0].replace(/>[^<]+</, '>分享文件<'));
+  return html.replace(/<!-- 不常用的操作：[^>]*-->/, '<!-- 不常用的操作：分享文件、祝福语、全屏、隐藏界面 -->');
 }
 
 /** 写进 assets/，返回站内地址。同样的内容得到同样的文件名 */
@@ -102,5 +100,6 @@ writeFileSync(join(OUT, 'offline.html'), page);
 writeFileSync(join(OUT, 'index.html'), site);
 writeFileSync(join(OUT, 'diagnose.html'), diagnose);
 copyFileSync(src('_headers'), join(OUT, '_headers'));
+copyFileSync(src('_redirects'), join(OUT, '_redirects'));
 
 console.log(`offline.html ${mb(page)}，index.html ${mb(site)}，diagnose.html ${mb(diagnose)}`);
