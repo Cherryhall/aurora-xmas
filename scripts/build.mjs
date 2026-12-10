@@ -1,6 +1,5 @@
 // 由单文件源 src/page.html 生成 public/：
-// - offline.html：完整单文件，本地双击使用
-// - gift-template.html：在线导出模板，手势资源按需下载
+// - offline.html：完整单文件，本地双击与「分享文件」都用它
 // - index.html：网页版，字体、手势资源与按需脚本拆进 assets/，文件名带内容哈希，长期缓存
 // - diagnose.html：网页版加诊断面板，用来排查内置浏览器的兼容问题
 import { createHash } from 'node:crypto';
@@ -50,11 +49,11 @@ function emit(name, extension, bytes) {
 }
 
 /** 单文件拆成网页版：页面只留结构、样式与入口脚本，大件按需从 assets/ 取 */
-function splitGestureAssets(html, assetOrigin = '') {
+function split(html) {
   // 手势的 wasm、加载器与模型：原来藏在页尾，改成开启手势时再下载，交给 Worker 解压
   const lazy = {};
   html = html.replace(/<script type="text\/plain" id="(xmas-asset-\d+)">([^<]*)<\/script>/g, (_, id, data) => {
-    lazy[id] = assetOrigin + emit(id, '.lzma', Buffer.from(data, 'base64'));
+    lazy[id] = emit(id, '.lzma', Buffer.from(data, 'base64'));
     return '';
   });
   if (Object.keys(lazy).length !== 3) throw new Error('手势资源应该有 3 份');
@@ -65,12 +64,6 @@ function splitGestureAssets(html, assetOrigin = '') {
       `const __xmasLazy=${JSON.stringify(lazy)};globalThis.__xmasRaw=ids=>Promise.all(ids.map(async id=>{const r=await fetch(__xmasLazy[id]);if(!r.ok)throw new Error("手势资源加载失败 "+r.status);return r.arrayBuffer()}));`,
     '手势解压入口',
   );
-
-  return html;
-}
-
-function split(html) {
-  html = splitGestureAssets(html);
 
   // 字体：Long Cang 按字分片，拆开后只下载用到的分片
   html = html.replace(/url\(data:font\/(woff2|woff);base64,([A-Za-z0-9+/=]+)\)/g, (_, format, data) => `url(${emit('font', `.${format}`, Buffer.from(data, 'base64'))})`);
@@ -100,25 +93,13 @@ writeFileSync(src('page.html'), page);
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(ASSETS, { recursive: true });
 
-const giftTemplate = splitGestureAssets(page, '__XMAS_GIFT_ASSET_ORIGIN__');
-const templateBytes = Buffer.from(giftTemplate);
-const templatePartSize = 512 * 1024;
-const templateParts = [];
-for (let offset = 0; offset < templateBytes.length; offset += templatePartSize) {
-  templateParts.push(emit('gift-template', '.part', templateBytes.subarray(offset, offset + templatePartSize)));
-}
-const site = replaceOnce(
-  split(page), '<meta charset="utf-8">',
-  () => '<meta charset="utf-8"><meta name="xmas-gift-template-parts" content="' + templateParts.join(',') + '">',
-  '礼物模板分片清单',
-);
+const site = split(page);
 const diagnose = replaceOnce(site, '<meta charset="utf-8">', () => `<meta charset="utf-8"><script>${inlineSafe(read(src('diagnose.js')), 'diagnose.js')}</script>`, '诊断脚本插入点');
 
 writeFileSync(join(OUT, 'offline.html'), page);
-writeFileSync(join(OUT, 'gift-template.html'), giftTemplate);
 writeFileSync(join(OUT, 'index.html'), site);
 writeFileSync(join(OUT, 'diagnose.html'), diagnose);
 copyFileSync(src('_headers'), join(OUT, '_headers'));
 copyFileSync(src('_redirects'), join(OUT, '_redirects'));
 
-console.log(`offline.html ${mb(page)}，gift-template.html ${mb(giftTemplate)}，index.html ${mb(site)}，diagnose.html ${mb(diagnose)}`);
+console.log(`offline.html ${mb(page)}，index.html ${mb(site)}，diagnose.html ${mb(diagnose)}`);
