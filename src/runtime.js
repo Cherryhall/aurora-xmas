@@ -21,9 +21,52 @@
   globalThis.__xmasMediaLimit = MEDIA_LIMIT;
   const online = location.protocol === 'https:' || location.protocol === 'http:';
   // 本地单文件：页面脚本还没跑，这时的 DOM 就是原始文件，分享文件时以它为底
-  // 网页版拆开加载，分享文件时改取完整的单文件 /offline.html
+  // 网页版拆开加载，分享文件时取得轻量礼物模板
   const source = online ? null : '<!DOCTYPE html>' + document.documentElement.outerHTML;
+  async function fetchTemplateParts(paths) {
+    const parts = new Array(paths.length);
+    let next = 0;
+    let completed = 0;
+
+    async function downloadParts() {
+      while (next < paths.length) {
+        const index = next++;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 20000);
+          try {
+            const response = await fetch(paths[index], {
+              signal: controller.signal,
+              cache: attempt ? 'reload' : 'default',
+            });
+            if (!response.ok) throw new Error('模板请求返回 HTTP ' + response.status);
+            parts[index] = await response.arrayBuffer();
+            completed++;
+            note('正在下载礼物模板，已完成 ' + completed + '/' + paths.length + ' 片', true);
+            break;
+          } catch (error) {
+            if (attempt) {
+              if (controller.signal.aborted) throw new Error('礼物模板下载超时（已完成 ' + completed + '/' + paths.length + ' 片）');
+              throw error;
+            }
+          } finally {
+            clearTimeout(timeout);
+          }
+        }
+      }
+    }
+
+    const results = await Promise.allSettled(Array.from({ length: Math.min(4, paths.length) }, downloadParts));
+    const failure = results.find((result) => result.status === 'rejected');
+    if (failure) throw failure.reason;
+    const decoder = new TextDecoder();
+    return parts.map((part) => decoder.decode(part, { stream: true })).join('') + decoder.decode();
+  }
+
   const offline = async () => {
+    const manifest = document.querySelector('meta[name="xmas-gift-template-parts"]')?.content;
+    if (manifest) return fetchTemplateParts(manifest.split(','));
+
     for (let attempt = 0; attempt < 2; attempt++) {
       const controller = new AbortController();
       let timeout;
@@ -33,7 +76,7 @@
       };
       resetTimeout();
       try {
-        const response = await fetch('/offline.html', {
+        const response = await fetch('/gift-template.html', {
           signal: controller.signal,
           cache: attempt ? 'reload' : 'default',
         });
@@ -369,7 +412,7 @@
     const gift = await pack().catch(() => { throw new Error('无法读取本地素材'); });
     gift.id = Date.now().toString(36) + Math.random().toString(36).slice(2);
     note('正在读取礼物模板', true);
-    const template = source ?? await offline();
+    const template = source ?? (await offline()).replaceAll('__XMAS_GIFT_' + 'ASSET_ORIGIN__/assets/', location.origin + '/assets/');
     const base = template.replace(/<script type="application\/json" id="xmas-gift">[^<]*<\/script>/, '');
     note('正在打包这棵树', true);
     const file = await makeGiftBlob(base, gift);
