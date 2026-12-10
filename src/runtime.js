@@ -1,13 +1,17 @@
 // 礼物的分享与读取。由 scripts/build.mjs 内联进页面末尾，先于树的脚本运行
 (() => {
-  const DB = 'xmas-tree';
+  // Keep the public maker's drafts separate from previously opened gifts.
+  const isMaker = !document.getElementById('xmas-gift') && !new URLSearchParams(location.search).get('g');
+  const DB = isMaker ? 'xmas-tree-maker' : 'xmas-tree';
+  globalThis.__xmasStorageName = DB;
+  const defaultGreeting = isMaker ? '小红书：圣诞树先生' : '';
   const PHOTOS = 'photos';
   const MUSIC = 'music';
   const musicAutoplayAt = performance.now() + 3000;
   const TRACK = 'track';
   const GIFT = 'xmas-gift';
   const SETTINGS = 'xmas-gift-settings';
-  const GREETING = 'xmas-greeting';
+  const GREETING = isMaker ? 'xmas-maker-greeting' : 'xmas-greeting';
   const GREETING_LIMIT = 30;
   const THEME = 'xmas-theme';
   const PALETTE = 'xmas-palette';
@@ -188,13 +192,13 @@
     greeting.textContent = text;
     greeting.hidden = !text;
   };
-  ready.then(() => showGreeting(tidy(recall(GREETING))));
+  ready.then(() => showGreeting(tidy(recall(GREETING) ?? defaultGreeting)));
   const writing = (open) => {
     if (!tree || !greetingInput) return;
     tree.toggleAttribute('data-writing', open);
     if (!open) return greetingInput.blur();
     tree.querySelector('[popover]:popover-open')?.hidePopover();
-    greetingInput.value = tidy(recall(GREETING));
+    greetingInput.value = tidy(recall(GREETING) ?? defaultGreeting);
     greetingInput.focus();
   };
   greetingInput?.addEventListener('input', () => {
@@ -294,7 +298,7 @@
     } finally {
       db.close();
     }
-    const greeting = tidy(recall(GREETING));
+    const greeting = tidy(recall(GREETING) ?? defaultGreeting);
 
     const items = await Promise.all(
       photos.map(async ({ id, kind, caption, added, blob }) => ({ id, kind: kind ?? 'photo', caption, added, blob: await encode(blob) })),
