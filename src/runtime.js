@@ -24,9 +24,46 @@
   // 网页版拆开加载，分享文件时改取完整的单文件 /offline.html
   const source = online ? null : '<!DOCTYPE html>' + document.documentElement.outerHTML;
   const offline = async () => {
-    const response = await fetch('/offline.html');
-    if (!response.ok) throw new Error('单文件取不到 ' + response.status);
-    return response.text();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = new AbortController();
+      let timeout;
+      const resetTimeout = () => {
+        clearTimeout(timeout);
+        timeout = setTimeout(() => controller.abort(), 20000);
+      };
+      resetTimeout();
+      try {
+        const response = await fetch('/offline.html', {
+          signal: controller.signal,
+          cache: attempt ? 'reload' : 'default',
+        });
+        if (!response.ok) throw new Error('模板请求返回 HTTP ' + response.status);
+        if (!response.body?.getReader) return await response.text();
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        const chunks = [];
+        let received = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          resetTimeout();
+          received += value.byteLength;
+          chunks.push(decoder.decode(value, { stream: true }));
+          note('正在下载礼物模板，已接收 ' + (received / 1000000).toFixed(1) + ' MB', true);
+        }
+        chunks.push(decoder.decode());
+        return chunks.join('');
+      } catch (error) {
+        if (attempt) {
+          if (controller.signal.aborted) throw new Error('礼物模板下载超时，请换个网络后重试');
+          throw new Error(error.message || '无法下载礼物模板');
+        }
+        note('模板下载中断，正在重试一次', true);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
   };
 
   const open = () =>
@@ -332,7 +369,7 @@
     const gift = await pack().catch(() => { throw new Error('无法读取本地素材'); });
     gift.id = Date.now().toString(36) + Math.random().toString(36).slice(2);
     note('正在读取礼物模板', true);
-    const template = source ?? await offline().catch(() => { throw new Error('无法下载礼物模板，请检查网络'); });
+    const template = source ?? await offline();
     const base = template.replace(/<script type="application\/json" id="xmas-gift">[^<]*<\/script>/, '');
     note('正在打包这棵树', true);
     const file = await makeGiftBlob(base, gift);
