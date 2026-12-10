@@ -306,6 +306,8 @@
     return { items, track: music ? await encode(music) : null, greeting, theme: tree?.dataset.theme, palette: tree?.dataset.palette, settings: { music: pressed('music') } };
   }
 
+  let closeGiftDownload = () => {};
+
   async function exportFile() {
     note('正在打包这棵树', true);
     const gift = await pack();
@@ -315,13 +317,34 @@
     const base = (source ?? (await offline())).replace(/<script type="application\/json" id="xmas-gift">[^<]*<\/script>/, '');
     const at = base.indexOf(RUNTIME);
     const html = base.slice(0, at) + '<script type="application/json" id="' + GIFT + '">' + json + '<\/script>' + base.slice(at);
+    if (at < 0) throw new Error('礼物模板不完整');
+    closeGiftDownload();
+    const fileName = 'merry-christmas-' + new Date().getFullYear() + '-礼物.html';
     const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    const panel = document.createElement('section');
+    panel.setAttribute('aria-label', '导出圣诞树礼物');
+    panel.style.cssText = 'position:fixed;z-index:2147483647;bottom:max(24px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(88vw,380px);padding:16px;box-sizing:border-box;background:#17182a;color:#fff;border:1px solid #81768c;border-radius:14px;font:16px/1.5 system-ui,sans-serif';
+    const message = document.createElement('p');
+    message.textContent = '礼物已生成。下载后，可以在「文件」里找到 HTML，再作为附件发给朋友。';
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'merry-christmas-' + new Date().getFullYear() + '-礼物.html';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-    note('文件已生成，发给对方直接打开就能看到');
+    link.download = fileName;
+    link.textContent = '下载礼物 HTML';
+    link.style.cssText = 'display:inline-block;padding:8px 12px;background:#f1ddb3;color:#221b20;border-radius:8px';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = '关闭';
+    close.style.cssText = 'margin-inline-start:12px;padding:8px';
+    close.addEventListener('click', () => closeGiftDownload());
+    panel.append(message, link, close);
+    document.body.append(panel);
+    closeGiftDownload = () => {
+      panel.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      closeGiftDownload = () => {};
+    };
+    if (tree) delete tree.dataset.notice;
+    link.focus();
   }
 
   let busy = false;
