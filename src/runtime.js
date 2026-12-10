@@ -300,27 +300,45 @@
     }
     const greeting = tidy(recall(GREETING) ?? defaultGreeting);
 
-    const items = await Promise.all(
-      photos.map(async ({ id, kind, caption, added, blob }) => ({ id, kind: kind ?? 'photo', caption, added, blob: await encode(blob) })),
-    );
-    return { items, track: music ? await encode(music) : null, greeting, theme: tree?.dataset.theme, palette: tree?.dataset.palette, settings: { music: pressed('music') } };
+    return { photos, music, greeting, theme: tree?.dataset.theme, palette: tree?.dataset.palette, settings: { music: pressed('music') } };
+  }
+
+  const htmlJSON = (value) => JSON.stringify(value).replace(/</g, '\\u003c');
+
+  async function makeGiftBlob(base, gift) {
+    const at = base.indexOf(RUNTIME);
+    if (at < 0) throw new Error('礼物模板不完整');
+    const { photos, music, ...settings } = gift;
+    const metadata = htmlJSON(settings);
+    const parts = [
+      base.slice(0, at),
+      '<script type="application/json" id="' + GIFT + '">',
+      metadata.slice(0, -1), ',"items":[',
+    ];
+    for (const [index, { id, kind, caption, added, blob }] of photos.entries()) {
+      if (index) parts.push(',');
+      const item = { id, kind: kind ?? 'photo', caption, added, blob: await encode(blob) };
+      parts.push(new Blob([htmlJSON(item)]));
+    }
+    parts.push('],"track":', music ? new Blob([htmlJSON(await encode(music))]) : 'null');
+    parts.push('}<\/script>', base.slice(at));
+    return new Blob(parts, { type: 'text/html' });
   }
 
   let closeGiftDownload = () => {};
 
   async function exportFile() {
-    note('正在打包这棵树', true);
-    const gift = await pack();
-    if (!gift) return note('先挂上照片或写一句祝福再分享');
+    note('正在读取照片和音乐', true);
+    const gift = await pack().catch(() => { throw new Error('无法读取本地素材'); });
     gift.id = Date.now().toString(36) + Math.random().toString(36).slice(2);
-    const json = JSON.stringify(gift).replace(/</g, '\\u003c');
-    const base = (source ?? (await offline())).replace(/<script type="application\/json" id="xmas-gift">[^<]*<\/script>/, '');
-    const at = base.indexOf(RUNTIME);
-    const html = base.slice(0, at) + '<script type="application/json" id="' + GIFT + '">' + json + '<\/script>' + base.slice(at);
-    if (at < 0) throw new Error('礼物模板不完整');
+    note('正在读取礼物模板', true);
+    const template = source ?? await offline().catch(() => { throw new Error('无法下载礼物模板，请检查网络'); });
+    const base = template.replace(/<script type="application\/json" id="xmas-gift">[^<]*<\/script>/, '');
+    note('正在打包这棵树', true);
+    const file = await makeGiftBlob(base, gift);
     closeGiftDownload();
     const fileName = 'merry-christmas-' + new Date().getFullYear() + '-礼物.html';
-    const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    const url = URL.createObjectURL(file);
     const panel = document.createElement('section');
     panel.setAttribute('aria-label', '导出圣诞树礼物');
     panel.style.cssText = 'position:fixed;z-index:2147483647;bottom:max(24px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(88vw,380px);padding:16px;box-sizing:border-box;background:#17182a;color:#fff;border:1px solid #81768c;border-radius:14px;font:16px/1.5 system-ui,sans-serif';
@@ -355,7 +373,7 @@
       await task();
     } catch (error) {
       console.error(error);
-      note('没成功，再试一次');
+      note('打包失败：' + (error?.message || '请重试'), true);
     } finally {
       busy = false;
     }
