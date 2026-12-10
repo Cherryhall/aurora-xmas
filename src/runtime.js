@@ -3,6 +3,7 @@
   const DB = 'xmas-tree';
   const PHOTOS = 'photos';
   const MUSIC = 'music';
+  const musicAutoplayAt = performance.now() + 3000;
   const TRACK = 'track';
   const GIFT = 'xmas-gift';
   const SETTINGS = 'xmas-gift-settings';
@@ -100,7 +101,7 @@
   // 只还原送礼人的音乐开关，散成星河之类的状态不同步，每个人第一次打开都看默认的出场
   // 送礼人的设置记在本地，再打开同一份礼物不用重新下载也能还原
   const settled = (gift) => {
-    const settings = gift.settings ? { music: gift.settings.music === true } : null;
+    const settings = { music: gift.settings?.music === true, customTrack: Boolean(gift.track) };
     remember(SETTINGS, JSON.stringify(settings));
     return settings;
   };
@@ -151,10 +152,21 @@
       check();
     });
 
-  /** 送礼人开着音乐就为对方放上。浏览器不许网页自己出声，等对方第一次点屏幕时再放 */
+  /** 自选音乐延迟播放，受浏览器限制时等收件人互动。 */
   async function restore(settings) {
     await treeReady();
-    if (!settings.music || pressed('music')) return;
+    if (!settings.music && !settings.customTrack) return;
+    if (settings.customTrack) {
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, musicAutoplayAt - performance.now())));
+      if (!pressed('music')) {
+        const started = await Promise.race([
+          tree.startGiftMusic(),
+          new Promise((resolve) => setTimeout(() => resolve(false), 350)),
+        ]);
+        if (started) return;
+      }
+    }
+    if (pressed('music')) return;
     note('点一下屏幕播放音乐', true);
     const events = ['pointerup', 'keydown'];
     const play = (event) => {
