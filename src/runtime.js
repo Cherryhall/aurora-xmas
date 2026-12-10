@@ -21,92 +21,12 @@
   globalThis.__xmasMediaLimit = MEDIA_LIMIT;
   const online = location.protocol === 'https:' || location.protocol === 'http:';
   // 本地单文件：页面脚本还没跑，这时的 DOM 就是原始文件，分享文件时以它为底
-  // 网页版拆开加载，分享文件时取得轻量礼物模板
+  // 网页版拆开加载，分享文件时改取完整的单文件 /offline.html
   const source = online ? null : '<!DOCTYPE html>' + document.documentElement.outerHTML;
-  async function fetchTemplateParts(paths) {
-    const parts = new Array(paths.length);
-    let next = 0;
-    let completed = 0;
-
-    async function downloadParts() {
-      while (next < paths.length) {
-        const index = next++;
-        for (let attempt = 0; attempt < 2; attempt++) {
-          const controller = new AbortController();
-          const timeout = setTimeout(() => controller.abort(), 20000);
-          try {
-            const response = await fetch(paths[index], {
-              signal: controller.signal,
-              cache: attempt ? 'reload' : 'default',
-            });
-            if (!response.ok) throw new Error('模板请求返回 HTTP ' + response.status);
-            parts[index] = await response.arrayBuffer();
-            completed++;
-            note('正在下载礼物模板，已完成 ' + completed + '/' + paths.length + ' 片', true);
-            break;
-          } catch (error) {
-            if (attempt) {
-              if (controller.signal.aborted) throw new Error('礼物模板下载超时（已完成 ' + completed + '/' + paths.length + ' 片）');
-              throw error;
-            }
-          } finally {
-            clearTimeout(timeout);
-          }
-        }
-      }
-    }
-
-    const results = await Promise.allSettled(Array.from({ length: Math.min(4, paths.length) }, downloadParts));
-    const failure = results.find((result) => result.status === 'rejected');
-    if (failure) throw failure.reason;
-    const decoder = new TextDecoder();
-    return parts.map((part) => decoder.decode(part, { stream: true })).join('') + decoder.decode();
-  }
-
   const offline = async () => {
-    const manifest = document.querySelector('meta[name="xmas-gift-template-parts"]')?.content;
-    if (manifest) return fetchTemplateParts(manifest.split(','));
-
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const controller = new AbortController();
-      let timeout;
-      const resetTimeout = () => {
-        clearTimeout(timeout);
-        timeout = setTimeout(() => controller.abort(), 20000);
-      };
-      resetTimeout();
-      try {
-        const response = await fetch('/gift-template.html', {
-          signal: controller.signal,
-          cache: attempt ? 'reload' : 'default',
-        });
-        if (!response.ok) throw new Error('模板请求返回 HTTP ' + response.status);
-        if (!response.body?.getReader) return await response.text();
-
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        const chunks = [];
-        let received = 0;
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          resetTimeout();
-          received += value.byteLength;
-          chunks.push(decoder.decode(value, { stream: true }));
-          note('正在下载礼物模板，已接收 ' + (received / 1000000).toFixed(1) + ' MB', true);
-        }
-        chunks.push(decoder.decode());
-        return chunks.join('');
-      } catch (error) {
-        if (attempt) {
-          if (controller.signal.aborted) throw new Error('礼物模板下载超时，请换个网络后重试');
-          throw new Error(error.message || '无法下载礼物模板');
-        }
-        note('模板下载中断，正在重试一次', true);
-      } finally {
-        clearTimeout(timeout);
-      }
-    }
+    const response = await fetch('/offline.html');
+    if (!response.ok) throw new Error('单文件取不到 ' + response.status);
+    return response.text();
   };
 
   const open = () =>
@@ -380,69 +300,29 @@
     }
     const greeting = tidy(recall(GREETING) ?? defaultGreeting);
 
-    return { photos, music, greeting, theme: tree?.dataset.theme, palette: tree?.dataset.palette, settings: { music: pressed('music') } };
+    const items = await Promise.all(
+      photos.map(async ({ id, kind, caption, added, blob }) => ({ id, kind: kind ?? 'photo', caption, added, blob: await encode(blob) })),
+    );
+    return { items, track: music ? await encode(music) : null, greeting, theme: tree?.dataset.theme, palette: tree?.dataset.palette, settings: { music: pressed('music') } };
   }
-
-  const htmlJSON = (value) => JSON.stringify(value).replace(/</g, '\\u003c');
-
-  async function makeGiftBlob(base, gift) {
-    const at = base.indexOf(RUNTIME);
-    if (at < 0) throw new Error('礼物模板不完整');
-    const { photos, music, ...settings } = gift;
-    const metadata = htmlJSON(settings);
-    const parts = [
-      base.slice(0, at),
-      '<script type="application/json" id="' + GIFT + '">',
-      metadata.slice(0, -1), ',"items":[',
-    ];
-    for (const [index, { id, kind, caption, added, blob }] of photos.entries()) {
-      if (index) parts.push(',');
-      const item = { id, kind: kind ?? 'photo', caption, added, blob: await encode(blob) };
-      parts.push(new Blob([htmlJSON(item)]));
-    }
-    parts.push('],"track":', music ? new Blob([htmlJSON(await encode(music))]) : 'null');
-    parts.push('}<\/script>', base.slice(at));
-    return new Blob(parts, { type: 'text/html' });
-  }
-
-  let closeGiftDownload = () => {};
 
   async function exportFile() {
-    note('正在读取照片和音乐', true);
-    const gift = await pack().catch(() => { throw new Error('无法读取本地素材'); });
-    gift.id = Date.now().toString(36) + Math.random().toString(36).slice(2);
-    note('正在读取礼物模板', true);
-    const template = source ?? (await offline()).replaceAll('__XMAS_GIFT_' + 'ASSET_ORIGIN__/assets/', location.origin + '/assets/');
-    const base = template.replace(/<script type="application\/json" id="xmas-gift">[^<]*<\/script>/, '');
     note('正在打包这棵树', true);
-    const file = await makeGiftBlob(base, gift);
-    closeGiftDownload();
-    const fileName = 'merry-christmas-' + new Date().getFullYear() + '-礼物.html';
-    const url = URL.createObjectURL(file);
-    const panel = document.createElement('section');
-    panel.setAttribute('aria-label', '导出圣诞树礼物');
-    panel.style.cssText = 'position:fixed;z-index:2147483647;bottom:max(24px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(88vw,380px);padding:16px;box-sizing:border-box;background:#17182a;color:#fff;border:1px solid #81768c;border-radius:14px;font:16px/1.5 system-ui,sans-serif';
-    const message = document.createElement('p');
-    message.textContent = '礼物已生成。下载后，可以在「文件」里找到 HTML，再作为附件发给朋友。';
+    const gift = await pack();
+    gift.id = Date.now().toString(36) + Math.random().toString(36).slice(2);
+    const json = JSON.stringify(gift).replace(/</g, '\\u003c');
+    const template = source ?? await offline();
+    const base = template.replace(/<script type="application\/json" id="xmas-gift">[^<]*<\/script>/, '');
+    const at = base.indexOf(RUNTIME);
+    if (at < 0) throw new Error('礼物模板不完整');
+    const html = base.slice(0, at) + '<script type="application/json" id="' + GIFT + '">' + json + '<\/script>' + base.slice(at);
+    const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = fileName;
-    link.textContent = '下载礼物 HTML';
-    link.style.cssText = 'display:inline-block;padding:8px 12px;background:#f1ddb3;color:#221b20;border-radius:8px';
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.textContent = '关闭';
-    close.style.cssText = 'margin-inline-start:12px;padding:8px';
-    close.addEventListener('click', () => closeGiftDownload());
-    panel.append(message, link, close);
-    document.body.append(panel);
-    closeGiftDownload = () => {
-      panel.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-      closeGiftDownload = () => {};
-    };
-    if (tree) delete tree.dataset.notice;
-    link.focus();
+    link.download = 'merry-christmas-' + new Date().getFullYear() + '-礼物.html';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    note('文件已生成，发给对方直接打开就能看到');
   }
 
   let busy = false;
